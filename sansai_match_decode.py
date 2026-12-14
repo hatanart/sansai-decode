@@ -317,7 +317,7 @@ def html_shapes(data):
 # Matching
 
 TRY_ORDERS = 5     # the best few candidates are compared again with every pairing of outlines
-LENGTH_WINDOW = 0.25   # candidates: letters whose longest outline is within 25% as long
+LENGTH_WINDOW = 0.05   # candidates: letters whose longest outline is within 5% as long (fonts differ by < 2%)
 REF_PATH = None    # set only by --ref
 
 

@@ -222,7 +222,7 @@ only Python. PDFs need `pypdf` to open the file.
 | Subtracting the plain letter's glyph from the accented one | 0 errors on 6.0.0 HTML, but fails on PDFs, which may not contain the plain letter |
 | Drawing each glyph, splitting off the accents, smudging body and accents separately (the previous version) | 0 errors on both versions, 1.7-2.4 s per page, needed fontTools and Pillow |
 | Outline length and centre only | 36 wrong in 8 documents, all mirror pairs (`/ \`, `« »`, `{ }`, `“ ”`) or `+ ×` |
-| **Outline length, centre, box, slant and lean** | **0 errors on both versions, about 0.35 s per page, no libraries** |
+| **Outline length, centre, box, slant and lean** | **0 errors on both versions, about 0.3 s per page, no libraries** |
 
 
 ---
@@ -237,8 +237,9 @@ python3 sansai_match_decode.py document.pdf
 python3 sansai_match_decode.py social.txt
 ```
 
-A 6.0.0 web page takes about a third of a second, a PDF about one second (most of
-it opening the PDF).
+A 6.0.0 web page takes about 0.3 seconds, a PDF about one second (most of
+it opening the PDF), measured on a slow 2016 Pentium mini PC; a modern
+computer is several times faster.
 
 The script reads no files other than its input. If Sans AI ever changes its
 letter shapes, learn a new table from a text you protected yourself (HTML
