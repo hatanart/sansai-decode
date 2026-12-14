@@ -168,43 +168,47 @@ Opening the popup page in a normal tab, as
 
 | Input | What happens |
 |---|---|
-| PDF | Link each glyph to its private code via ToUnicode, match shapes, drop invisible glyphs, sort the rest back into lines and words by position |
+| PDF | Link each glyph to its private code via ToUnicode, measure shapes, drop invisible glyphs, sort the rest back into lines and words by position |
 | HTML with font | Each block is decoded with its own font |
 | Private codes, no font | Explains that the text-only version needs its font |
 | Neither | Social mode: undo look-alikes, reversed words and filler |
 
-**Shape matching.** Each hidden glyph is drawn from its outlines at
-128 px on a fixed baseline. Since Sans AI draws every accent as its own
-outline, the glyph is split in two:
+**Shape matching.** The decoder reads the hidden font itself and
+measures every glyph, outline by outline. Nothing is drawn. Per outline it
+takes 8 numbers:
 
-- **Body**: the letter's big outlines (with their holes), shrunk to a
-  **6 x 8 pixel, 16-shade smudge** and compared with a built-in table.
-- **Marks**: the small outlines, sorted by where they sit (**above**, in the
-  **middle** or **below** the body), each shrunk to an **8 x 8 smudge** and
-  compared with 23 built-in mark shapes.
+- its **length** all the way round,
+- its **centre** (across from the middle of the letter, up from the
+  baseline),
+- the **width and height** of its box,
+- its **slant** (leaning like `/` or like `\`),
+- which way its **centre leans** from the middle of its box: a `«` has its
+  point on the left, a `»` on the right.
 
-The letter is then put together with Unicode: `u` + diaeresis above = `ü`,
-`l` + stroke in the middle = `ł`, `c` + cedilla below = `ç`. A short list
-covers marks that sit somewhere else than Unicode suggests (the caron of
-`ď ľ ť` sits beside the letter, the cedilla of `ģ` above it). Glyphs
-without marks, or whose parts don't make a real letter (`!`, `;`, `%`), are
-matched whole, using the smudge and the number of outlines (`=` has two,
-`×` one).
+Sans AI draws every accent as an outline of its own, so the number of
+outlines already says a lot (`e` has one, `é` two, `ü` three), and the
+small outline's place tells an acute from a grave. The numbers are compared
+with a built-in table. Only the closest few letters get a second, careful
+look, because outlines of about the same length (the two dots of `ü`, the
+two halves of `“`) may come in either order.
 
 Each glyph is decided on its own, because a 6.0.0 PDF only holds the letters
 it uses; if two glyphs claim the same letter, the better fit keeps it.
 
-**No font data inside.** The built-in tables are just smudges: 48 hex
-digits plus an outline count per letter, 64 hex digits per mark shape,
-about 22 KB in all. Far too little to rebuild a font from, but enough to
-tell the letters apart. They were learned from 8 texts protected with
-6.0.0 and also fit the earlier version, whose letters are the same.
+**No font data inside.** The table is 8 rounded numbers per outline, about
+23 KB for all 319 letters: far too little to rebuild a font from, but enough
+to tell the letters apart. It was learned from 8 texts protected with 6.0.0
+and also fits the earlier version, whose letters are the same.
 
-![All built-in smudges: 319 letters as pale 6 x 8 blocks, 23 accent marks as 8 x 8 blobs](smudges.png)
+![Every letter drawn from the table alone: one box per outline at its centre, with slant diagonals and lean arrows](shapes.png)
 
-That picture is the decoder's entire knowledge of the font. At this size
-`û`, `ů` and `ű` are nearly the same blob, which is why the accents are
-matched on their own.
+That picture is drawn from the table alone: everything the decoder knows
+about the font. `O` is a box in a box (the letter and its hole), `é` is the
+`e` with a small box above it, and `«` and `»` lean opposite ways.
+
+**Nothing to install.** The decoder reads the font with a few lines of its
+own (Sans AI fonts are simple TrueType), so web pages and social posts need
+only Python. PDFs need `pypdf` to open the file.
 
 ### Other approaches we tried
 
@@ -216,21 +220,25 @@ matched on their own.
 | Whole-glyph smudge, 6 x 8 | 0 errors on the earlier version; 45-60 wrong per 6.0.0 document (accents blur together: `û ů ű`) |
 | Whole-glyph smudge, up to 16 x 22 | Still 1-6 wrong per 6.0.0 document |
 | Subtracting the plain letter's glyph from the accented one | 0 errors on 6.0.0 HTML, but fails on PDFs, which may not contain the plain letter |
-| **Body + marks from the outlines** | **0 errors on both versions, about 2 s** |
+| Drawing each glyph, splitting off the accents, smudging body and accents separately (the previous version) | 0 errors on both versions, 1.7-2.4 s per page, needed fontTools and Pillow |
+| Outline length and centre only | 36 wrong in 8 documents, all mirror pairs (`/ \`, `« »`, `{ }`, `“ ”`) or `+ ×` |
+| **Outline length, centre, box, slant and lean** | **0 errors on both versions, about 0.35 s per page, no libraries** |
+
 
 ---
 
 ## Usage
 
 ```
-pip install fonttools pillow      # add pypdf for PDFs
+pip install pypdf      # only for PDFs; nothing else is needed
 
 python3 sansai_match_decode.py page.html
 python3 sansai_match_decode.py document.pdf
 python3 sansai_match_decode.py social.txt
 ```
 
-A 6.0.0 page takes about 2 seconds, an earlier-version page under one.
+A 6.0.0 web page takes about a third of a second, a PDF about one second (most of
+it opening the PDF).
 
 The script reads no files other than its input. If Sans AI ever changes its
 letter shapes, learn a new table from a text you protected yourself (HTML
@@ -267,8 +275,10 @@ also checked with tables built from the other seven only.
 
 - Tested on two versions of the extension (an earlier one and 6.0.0). A
   change to the letter shapes would need `--learn`.
-- `Ð` has no separate mark outline and is matched whole; it was right in
-  every test.
+- A letter that isn't in the table (say, one a future version adds) comes
+  out unknown when the font holds all its letters, but in a PDF that holds
+  only a few it could be read as a look-alike (`ă` as `â`). `--learn` with a
+  text containing the new letters fixes that.
 - 6.0.0 PDFs were made from simple one-font PDFs (the extension refuses
   PDFs with characters it can't draw, so real documents often need
   cleaning first).
