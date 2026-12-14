@@ -241,8 +241,22 @@ class Glyph:
 
 def smudge(img):
     """Blur, shrink to FP_W x FP_H, keep 16 shades: a smudge, not a letter."""
-    small = img.filter(ImageFilter.GaussianBlur(SIZE / 32)).resize((FP_W, FP_H), Image.BOX)
+    small = blur(img, SIZE / 32).resize((FP_W, FP_H), Image.BOX)
     return bytes(round(v / 17) for v in pixels(small))
+
+
+def blur(img, radius):
+    """Gaussian blur of only the inked area plus a margin wider than the
+    blur reaches; the rest of the canvas stays 0. Same result, less work."""
+    box = img.getbbox()
+    if not box:
+        return img.copy()
+    m = int(radius * 4) + 4
+    x0, y0 = max(box[0] - m, 0), max(box[1] - m, 0)
+    x1, y1 = min(box[2] + m, img.width), min(box[3] + m, img.height)
+    out = Image.new(img.mode, img.size, 0)
+    out.paste(img.crop((x0, y0, x1, y1)).filter(ImageFilter.GaussianBlur(radius)), (x0, y0))
+    return out
 
 
 def mark_smudge(img):
@@ -337,21 +351,54 @@ def dist(a, b):
     return sum(map(abs, map(sub, a, b)))
 
 
+class Bank:
+    """Many smudges of one size, compared with one smudge at once: Pillow
+    takes all the differences and adds up each row in one go."""
+
+    def __init__(self, smudges):
+        self.smudges = dict(smudges)
+        self.keys = list(smudges)
+        self.width = len(next(iter(smudges.values()), b"")) or 1
+        self.uniform = bool(self.keys) and all(len(s) == self.width for s in self.smudges.values())
+        if self.uniform:
+            self.strip = Image.frombytes("L", (self.width, len(self.keys)), b"".join(self.smudges.values()))
+
+    def dists(self, sm):
+        n, w = len(self.keys), self.width
+        if not self.uniform or len(sm) != w:
+            return {k: dist(sm, s) for k, s in self.smudges.items()}   # odd sizes: one by one
+        diff = ImageChops.difference(self.strip, Image.frombytes("L", (w, n), sm * n))
+        if hasattr(diff, "reduce"):
+            # row means as floats; each sum is at most 15 * 64, so mean * w is exact
+            means = pixels(diff.convert("F").reduce((w, 1)))
+            return {k: round(m * w) for k, m in zip(self.keys, means)}
+        diff = diff.tobytes()
+        return {k: sum(diff[i * w:(i + 1) * w]) for i, k in enumerate(self.keys)}
+
+
 def match(glyphs, ref):
     """Private code -> letter. Each glyph is judged on its own, so a PDF
     font holding only some letters works too; a letter claimed twice
     goes to the better fit and the other glyph takes its next choice."""
     letters, bodies, marks, compose = ref
+    letter_bank, body_bank = Bank({l: s for l, (s, _) in letters.items()}), Bank(bodies)
+    mark_banks = {}
+    for k, s in marks.items():
+        mark_banks.setdefault(k.rsplit(" ", 1)[-1], {})[k] = s
+    mark_banks = {place: Bank(ms) for place, ms in mark_banks.items()}
     choice = {}
     for c, (whole, ncont, body, groups) in glyphs.items():
-        wd = {l: dist(whole, s) + (CONTOURS if n != ncont else 0) for l, (s, n) in letters.items()}
+        wd = letter_bank.dists(whole)
+        for l, (s, n) in letters.items():
+            if n != ncont:
+                wd[l] += CONTOURS
         own = min(wd.values())
         opts = sorted((d, l) for l, d in wd.items())[:6]
         if groups:
             best = None
-            body_opts = sorted((dist(body, s), b) for b, s in bodies.items())[:4]
-            mark_opts = [sorted((dist(sm, s), k) for k, s in marks.items() if k.endswith(" " + place))[:3]
-                         for place, sm in groups]
+            body_opts = sorted((d, b) for b, d in body_bank.dists(body).items())[:4]
+            mark_opts = [sorted((d, k) for k, d in mark_banks[place].dists(sm).items())[:3]
+                         if place in mark_banks else [] for place, sm in groups]
             for bd, b in body_opts:
                 for combo in combos(mark_opts):
                     l = compose.get((b, tuple(sorted(k for _, k in combo))))
